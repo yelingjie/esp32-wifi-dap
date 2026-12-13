@@ -1,0 +1,4 @@
+Flask==3.1.3
+pyocd==0.47.0
+psutil==7.2.2
+cryptography==51.0.1
