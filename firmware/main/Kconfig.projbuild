@@ -1,0 +1,38 @@
+menu "WiFi DAP settings"
+    config DAP_STA_SSID
+        string "Optional router SSID (empty = access point only)"
+        default ""
+    config DAP_STA_PASSWORD
+        string "Router password"
+        default ""
+    config DAP_AP_PASSWORD
+        string "Access point password (8-63 characters)"
+        default "esp32dap123"
+    config DAP_SWCLK_GPIO
+        int "SWCLK GPIO"
+        range 0 33
+        default 26
+    config DAP_SWDIO_GPIO
+        int "SWDIO GPIO"
+        range 0 33
+        default 25
+    config DAP_NRESET_GPIO
+        int "NRST GPIO"
+        range 0 33
+        default 27
+    config ESP_DAP_1_SWD_SUPPORTED
+        bool
+        default y
+    config ESP_DAP_1_JTAG_SUPPORTED
+        bool
+        default n
+    config ESP_DAP_TCP_MAX_PKT_SIZE
+        int
+        default 1024
+    config ESP_DAP_VENDOR_ID
+        string
+        default "ESP32 WiFi DAP"
+    config ESP_DAP_PRODUCT_ID
+        string
+        default "WiFi CMSIS-DAP"
+endmenu
