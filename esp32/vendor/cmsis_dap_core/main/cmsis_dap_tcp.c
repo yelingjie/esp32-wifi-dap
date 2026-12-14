@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -21,6 +22,7 @@
 #include "DAP.h"
 #include "cmsis_dap_tcp.h"
 #include "dap_packet_guard.h"
+#include "probe_scope.h"
 
 #ifdef CONFIG_ESP_DAP_TCP_DEBUG_PRINTING
 #define LOG_DEBUG(...) \
@@ -245,6 +247,20 @@ static int send_dap_response(struct cmsis_dap_tcp_state *state, int sock,
 static int process_dap_request(struct cmsis_dap_tcp_state *state, int sock,
             const uint8_t *request, uint16_t len)
 {
+    if (len && request[0] == PROBE_SCOPE_COMMAND &&
+        (!strcmp(state->client_ip_str, "127.0.0.1") ||
+         !strcasecmp(state->client_ip_str, "::ffff:127.0.0.1") ||
+         !strcasecmp(state->client_ip_str, "::ffff:7f00:1")))
+    {
+        uint8_t status = probe_scope_begin(request, len);
+        state->response[0] = status;
+        int result = send_dap_response(state, sock, state->response, 1);
+        if (!status)
+        {
+            probe_scope_run(result == 0);
+        }
+        return result;
+    }
     if (!dap_packet_is_valid(request, len, sizeof(state->response))) {
         return -EINVAL;
     }

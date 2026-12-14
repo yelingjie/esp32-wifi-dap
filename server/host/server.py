@@ -20,6 +20,7 @@ from .backends import FlmBackend, OpenOcdBackend, PyOcdBackend, find_openocd, fl
 from .rtt import Rtt
 from .transport import Relay, probe_info
 from .reverse import DeviceHub
+from .capture import Capture
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMATS = {'u8': 'B', 'i8': 'b', 'u16': 'H', 'i16': 'h', 'u32': 'I', 'i32': 'i', 'f32': 'f', 'f64': 'd'}
@@ -56,6 +57,7 @@ class Workstation:
         self.busy = False
         self.last_flash = None
         self.scope = None
+        self.capture = None
         self.rtt = None
         self.info = None
         self.connection_config = None
@@ -67,7 +69,8 @@ class Workstation:
     def emit(self, kind, **data):
         with self.events_lock:
             self.sequence += 1
-            event = dict(id=self.sequence, kind=kind, time=time.time(), **data)
+            data.setdefault('time', time.time())
+            event = dict(id=self.sequence, kind=kind, **data)
             self.events.append(event)
             if kind == 'flash':
                 self.last_flash = event
@@ -95,7 +98,55 @@ class Workstation:
             raise ValueError('文件格式不匹配')
         return self.storage / (file_id + meta['suffix'])
 
+    def start_capture(self, channels):
+        if self.rtt or self.scope:
+            raise ValueError('请先停止 RTT 和当前示波器采集，探针采样独占 SWD')
+        link = self.relay.link if self.relay else None
+        capture = Capture(channels, FORMATS)
+        if not link or link.exchange(b'\x00') != b'\x01':
+            raise ValueError('需要支持缓存采样的新版 ESP32 固件和反向连接')
+        openocd = self.connection_config.get('backend') == 'openocd'
+        if openocd:
+            self.backend.command('poll off')
+        try:
+            # Prime the AHB-AP and select its register bank before handing off SWD.
+            self.backend.read(channels[0]['address'] & ~3, 4)
+            link.drain_batches()
+            if link.exchange(capture.plan) != b'\x00':
+                raise RuntimeError('探针无法启动采样，请检查 RAM 地址、SWD 和可用缓存')
+            self.capture = capture
+            capture.last_packet = time.monotonic()
+        except Exception:
+            if openocd:
+                self.backend.command('poll on')
+            raise
+
+    def _consume_samples(self, capture, scope_id):
+        for packet in self.relay.link.drain_batches():
+            for sample in capture.decode(packet):
+                self.emit('sample', scope_id=scope_id, **sample)
+
+    def stop_scope(self):
+        previous = self.scope
+        self.scope = None
+        if self.capture is None:
+            return
+        capture, self.capture = self.capture, None
+        link = self.relay.link
+        if link.closed.is_set():
+            return
+        try:
+            if link.exchange(b'\x03\x00') != b'\x00':
+                self.log('探针报告 SWD 采样故障，请检查目标连接')
+            else:
+                self._consume_samples(capture, previous['id'])
+        finally:
+            if self.connection_config.get('backend') == 'openocd' and not link.closed.is_set():
+                self.backend.command('poll on')
+
     def require_target(self):
+        if self.capture:
+            raise ValueError('探针正在独占 SWD，请先停止高速采样')
         if not self.backend:
             raise ValueError('请先连接目标')
         if self.busy:
@@ -106,7 +157,10 @@ class Workstation:
         with self.io:
             if self.busy:
                 raise ValueError('烧录期间不能断开连接')
-            self.scope = None
+            try:
+                self.stop_scope()
+            except Exception as error:
+                self.log(f'结束采样时连接异常：{error}')
             self.rtt = None
             try:
                 if self.backend:
@@ -272,7 +326,11 @@ class Workstation:
                     self.disconnect()
                     self.log('设备离线，目标会话已结束')
                     continue
-                if self.backend and self.scope and now >= next_scope:
+                if self.capture:
+                    self._consume_samples(self.capture, self.scope['id'])
+                    if now - self.capture.last_packet > 2:
+                        raise TimeoutError('超过 2 秒未收到探针采样包')
+                elif self.backend and self.scope and now >= next_scope:
                     config = self.scope
                     begin = time.monotonic()
                     values = []
@@ -290,7 +348,10 @@ class Workstation:
                         self.emit('rtt', text=self.rtt_decoder.decode(data))
                     next_rtt = time.monotonic() + 0.05
             except Exception as error:
-                self.scope = None
+                try:
+                    self.stop_scope()
+                except Exception as stop_error:
+                    self.log(str(stop_error))
                 self.rtt = None
                 self.log('采集已停止: ' + str(error))
                 self.emit('acquisition_error', error=str(error))
@@ -473,12 +534,12 @@ def create_app(storage=None):
         config = request.get_json()
         with station.io:
             if config.get('stop'):
-                station.scope = None
+                station.stop_scope()
                 return jsonify(ok=True)
             station.require_target()
             channels = config.get('channels', [])
-            if not 1 <= len(channels) <= 8:
-                raise ValueError('波形需要 1 至 8 个通道')
+            if not 1 <= len(channels) <= 10:
+                raise ValueError('波形需要 1 至 10 个通道')
             validated = []
             for channel in channels:
                 kind = channel.get('type')
@@ -486,8 +547,13 @@ def create_app(storage=None):
                     raise ValueError('无效的数据类型')
                 address, _ = memory_range(channel.get('address'), struct.calcsize('<' + FORMATS[kind]))
                 validated.append(dict(name=str(channel.get('name', 'CH'))[:40], address=address, type=kind))
-            interval = number(config.get('interval_ms', '100'), 60000, 20)
-            start_scope(validated, interval)
+            if config.get('buffered'):
+                station.start_capture(validated)
+                start_scope(validated, 1)
+                station.scope['buffered'] = True
+            else:
+                interval = number(config.get('interval_ms', '100'), 60000, 20)
+                start_scope(validated, interval)
         return jsonify(ok=True)
 
     @app.post('/api/rtt')

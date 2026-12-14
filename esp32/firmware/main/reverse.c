@@ -1,4 +1,5 @@
 #include "reverse.h"
+#include "probe_scope.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -198,6 +199,21 @@ static size_t forward_dap(int fd, uint8_t *payload, size_t size)
     return length <= 1024 && transfer(fd, payload, length, false) ? length : 0;
 }
 
+static bool upload_samples(tunnel_t *link)
+{
+    size_t remaining = probe_scope_pending();
+    do
+    {
+        size_t length = probe_scope_pack(link->data, sizeof(link->data), &remaining);
+        if ((length == 6 && remaining) || !send_record(link, length))
+        {
+            return false;
+        }
+    }
+    while (remaining);
+    return true;
+}
+
 static const char *serve(tunnel_t *link, unsigned version)
 {
     if (!derive_key(link))
@@ -213,10 +229,92 @@ static const char *serve(tunnel_t *link, unsigned version)
     const char *reason = "lost";
     if (set_status(version, "online"))
     {
-        size_t size;
-        while ((size = receive_record(link)) > 0)
+        bool recording = false;
+        int64_t upload_at = 0;
+        int64_t last_request = esp_timer_get_time();
+        for (;;)
         {
-            if (link->data[0] == 1 && size > 1)
+            if (recording)
+            {
+                int64_t now = esp_timer_get_time();
+                if (now - last_request > 12000000)
+                {
+                    break;
+                }
+                if (now >= upload_at)
+                {
+                    if (!upload_samples(link))
+                    {
+                        break;
+                    }
+                    upload_at += 100000;
+                    if (upload_at <= now)
+                    {
+                        upload_at = now + 100000;
+                    }
+                }
+                fd_set pending;
+                FD_ZERO(&pending);
+                FD_SET(link->fd, &pending);
+                int64_t delay = upload_at - esp_timer_get_time();
+                struct timeval wait = {.tv_usec = delay > 0 ? delay : 0};
+                int ready = select(link->fd + 1, &pending, NULL, NULL, &wait);
+                if (ready < 0)
+                {
+                    break;
+                }
+                if (!ready)
+                {
+                    continue;
+                }
+            }
+            size_t size = receive_record(link);
+            if (!size)
+            {
+                break;
+            }
+            last_request = esp_timer_get_time();
+            if (link->data[0] == 0 && size == 1)
+            {
+                link->data[1] = 1; // Capability: buffered sampling v1.
+                size = 2;
+            }
+            else if (link->data[0] == 3 && size >= 2)
+            {
+                uint8_t result = 1;
+                if (recording && !link->data[1] && size == 2)
+                {
+                    probe_scope_stop();
+                    recording = false;
+                    // A loopback request is a barrier for restoration of CSW/TAR.
+                    uint8_t barrier[1024] = {0, 0xfe};
+                    if (dap >= 0 && forward_dap(dap, barrier, 2) == 3)
+                    {
+                        result = probe_scope_stop() ? 0 : 3;
+                        if (result == 0 && probe_scope_pending() && !upload_samples(link))
+                        {
+                            break;
+                        }
+                    }
+                }
+                else if (!recording && dap >= 0 && link->data[1] > 0 && link->data[1] <= 10 &&
+                         size == 2 + 5u * link->data[1])
+                {
+                    link->data[0] = PROBE_SCOPE_COMMAND;
+                    if (forward_dap(dap, link->data, size) != 1)
+                    {
+                        break;
+                    }
+                    result = link->data[0];
+                    recording = result == 0;
+                    upload_at = esp_timer_get_time() + 100000;
+                }
+                link->data[0] = 3;
+                link->data[1] = result;
+                size = 2;
+            }
+            else if (link->data[0] == 1 && size > 1 && !recording &&
+                     link->data[1] != PROBE_SCOPE_COMMAND)
             {
                 if (dap < 0)
                 {
@@ -232,13 +330,15 @@ static const char *serve(tunnel_t *link, unsigned version)
             }
             else if (link->data[0] == 2 && size == 1)
             {
+                probe_scope_stop();
+                recording = false;
                 if (dap >= 0)
                 {
                     close(dap);
                     dap = -1;
                 }
             }
-            else if (link->data[0] != 0 || size != 1)
+            else
             {
                 break;
             }
@@ -248,6 +348,7 @@ static const char *serve(tunnel_t *link, unsigned version)
             }
         }
     }
+    probe_scope_stop();
     if (dap >= 0)
     {
         close(dap);
@@ -330,7 +431,7 @@ void reverse_start(void)
     }
     lock = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(lock && psa_crypto_init() == PSA_SUCCESS ? ESP_OK : ESP_FAIL);
-    ESP_ERROR_CHECK(xTaskCreate(reverse_worker, "dap_link", 9216, NULL, 4, &worker) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskCreate(reverse_worker, "dap_link", 11264, NULL, 4, &worker) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
 
 esp_err_t reverse_status(httpd_req_t *request)
