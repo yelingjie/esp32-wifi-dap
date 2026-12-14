@@ -1,0 +1,4 @@
+interface:
+  display_name: "ESP32 WiFi DAP"
+  short_description: "通过本机 MCP 使用 ESP32 探针调试 STM32、观察波形和 RTT"
+  default_prompt: "使用 $esp32-wifi-dap 查询在线探针、当前目标和最近烧录结果。"

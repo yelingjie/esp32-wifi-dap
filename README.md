@@ -2,7 +2,7 @@
 
 用 ESP32 通过 Wi-Fi 调试 STM32。在电脑浏览器中烧录固件、读内存、查看 RTT 日志或观察变量曲线。ESP32 通过 SWD 访问目标板，无需额外串口线或模拟采样电路。
 
-**第一次使用**　[接线](#接线) · [启动与配网](#启动与配网) · [烧录示例](#烧录示例) · [变量示波器](#变量示波器) · [RTT 终端](#rtt-终端)
+**第一次使用**　[AI / MCP 接入](#ai-与-mcp-接入) · [接线](#接线) · [启动与配网](#启动与配网) · [烧录示例](#烧录示例) · [变量示波器](#变量示波器) · [RTT 终端](#rtt-终端)
 
 ![STM32F405 三相正弦波，网页变量示波器显示三路 float 变量](server/docs/scope.png)
 
@@ -98,6 +98,25 @@ Pop-Location
 Flash 示例通过 SWD 读写 RAM 环形缓冲区。进入「RTT 终端」，控制块填 `0x20000000`，Up 和 Down 通道都填 `0`，点击「按地址启动」。应每秒收到 `F405 running … s`。输入一行文字点击「发送 + 换行」可以测试回显。
 
 其他程序需要先初始化 RTT。控制块地址未知时，填入有效的 RAM 搜索起点和长度，点击「搜索并启动」。例如从 `0x20000000` 搜索 `0x5000` 字节。RAM 三相演示没有 RTT 输出。
+
+## AI 与 MCP 接入
+
+本项目提供 [本地 MCP 服务](server/MCP.md) 和 [Codex Skill](.agents/skills/esp32-wifi-dap/SKILL.md)。AI 可以复用网页已经连接的探针，查询设备、读取变量、采集和导出波形、收发 RTT、预览及执行烧录。MCP 通过标准输入输出通信，无需开放额外端口。
+
+在仓库根目录执行以下 PowerShell 命令。第一行安装依赖并向当前用户的 Codex 注册服务。第二行启动上位机，已经运行旧版时请先结束旧服务。
+
+```powershell
+.\server\setup-mcp.ps1 -RegisterCodex
+.\server\start.ps1
+```
+
+重新打开本仓库的 Codex 会话，试试这些请求。
+
+- `使用 $esp32-wifi-dap 查看在线 UID 和最后一次烧录结果，不改变设备状态。`
+- `使用 $esp32-wifi-dap 解析 f405_rtt.axf，查找 phase_a、phase_b、phase_c 的地址和类型。`
+- `使用 $esp32-wifi-dap 为已连接的 STM32F405 预览 f405_rtt.hex 的烧录范围，先不要写入。`
+
+默认上传目录是 `esp32/examples/stm32/three_phase`。其他客户端、工作端口、操作权限和 19 个工具的参数说明见 [MCP 接入指南](server/MCP.md)。
 
 ## 常见问题
 
