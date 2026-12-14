@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 532" width="1120" height="532" role="img" aria-labelledby="title desc">
+<title id="title">ESP32 至 STM32 的 SWD 接线</title>
+<desc id="desc">GPIO25 连接 SWDIO，GPIO26 连接 SWCLK，两端 GND 共地。GPIO27 可选接 NRST。两板分别供电，使用 3.3 V 调试电平。</desc>
+<style>
+text{font-family:"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#17334a}
+.pin{font:bold 21px Consolas,monospace;fill:#fff}
+.board{font-size:29px;font-weight:700;fill:#fff}
+.small{font-size:17px;fill:#cce8ed}
+.label{font-size:18px;font-weight:600;text-anchor:middle}
+</style>
+<rect width="1120" height="532" rx="22" fill="#f2f6f9"/>
+<text x="47" y="53" font-size="27" font-weight="700">SWD 接线</text>
+<text x="1073" y="52" text-anchor="end" font-size="18">3.3 V 调试电平　 /　 两板分别供电</text>
+<rect x="45" y="85" width="302" height="363" rx="20" fill="#0c5557"/>
+<rect x="773" y="85" width="302" height="363" rx="20" fill="#193b59"/>
+<text class="board" x="76" y="134">ESP32</text>
+<text class="small" x="76" y="163">Wi-Fi 探针 · USB 供电</text>
+<text class="board" x="804" y="134">STM32</text>
+<text class="small" x="804" y="163">目标板 · 独立供电</text>
+<path d="M76 184H317M803 184H1045" stroke="#ffffff" opacity=".25"/>
+<g stroke-width="5" fill="none">
+<path d="M347 225H773" stroke="#00846e"/>
+<path d="M347 282H773" stroke="#2268c9"/>
+<path d="M347 339H773" stroke="#354757"/>
+<path d="M347 396H773" stroke="#bc6917" stroke-dasharray="10 8"/>
+</g>
+<g stroke="#fff" stroke-width="3">
+<g fill="#00846e"><circle cx="347" cy="225" r="9"/><circle cx="773" cy="225" r="9"/></g>
+<g fill="#2268c9"><circle cx="347" cy="282" r="9"/><circle cx="773" cy="282" r="9"/></g>
+<g fill="#354757"><circle cx="347" cy="339" r="9"/><circle cx="773" cy="339" r="9"/></g>
+<g fill="#bc6917"><circle cx="347" cy="396" r="9"/><circle cx="773" cy="396" r="9"/></g>
+</g>
+<g text-anchor="end">
+<text class="pin" x="313" y="232">GPIO25</text><text class="pin" x="313" y="289">GPIO26</text>
+<text class="pin" x="313" y="346">GND</text><text class="pin" x="313" y="403">GPIO27</text>
+</g>
+<text class="pin" x="807" y="232">SWDIO</text><text class="pin" x="807" y="289">SWCLK</text>
+<text class="pin" x="807" y="346">GND</text><text class="pin" x="807" y="403">NRST</text>
+<text class="label" x="560" y="214">双向数据</text>
+<text class="label" x="560" y="271">调试时钟 →</text>
+<text class="label" x="560" y="328">共地</text>
+<text class="label" x="560" y="385">可选 · 复位 →</text>
+<text x="560" y="498" font-size="19" text-anchor="middle">目标板没有 NRST 时，只接上方三根实线。GPIO27 留空，网页取消勾选 NRST。</text>
+</svg>
