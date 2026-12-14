@@ -101,9 +101,16 @@
       <section class="card"><div class="card-title"><h2>变量示波器</h2><span class="badge small" id="scope-state">未采集</span></div>
         <div class="button-row"><button id="three-phase">运行三相演示</button><button id="phase-reset">复位回到 Flash 程序</button></div>
         <p class="hint">STM32F405 · 演示将复位目标并从 RAM 运行。三路正弦波周期 3 秒，相差 120°，每 30 ms 采样一次。</p>
+        <label class="checkbox"><input id="scope-buffered" type="checkbox">ESP32 缓存采样 · 目标 1 ms / 组，每 100 ms 上传</label>
+        <p id="buffer-hint" class="hint" hidden>使用新版 ESP32 固件和对齐的 SRAM 地址，采样时独占 SWD。请先停止 RTT。连续地址更快，100 kHz 通常无法达到 1 ms。</p>
         <div class="scope-toolbar"><label>采样周期 / ms<input id="scope-interval" value="100"></label><button id="add-channel">＋ 通道</button><button class="primary" id="scope-start">开始采样</button><button id="scope-stop">停止</button><button id="scope-csv">导出 CSV</button><button id="scope-clear">清空</button></div>
         <div class="channel-header"><span>通道名称</span><span>变量地址</span><span>数据类型</span><span>当前值</span><span></span></div><div id="channels"></div>
-        <p class="hint">从 ELF / MAP 文件查找变量地址。按小端解释，最多 8 通道；不同通道依次读取，不保证同时采样。横轴采用电脑实际收样时间。</p>
+        <p class="hint">从 ELF / MAP 文件查找变量地址。按小端解释，最多 10 通道；不同通道依次读取，不保证同时采样。缓存模式使用探针时间戳，普通模式使用电脑采样时间。</p>
+        <div class="scope-toolbar" id="replay-panel" hidden>
+          <button id="replay-toggle">回放</button>
+          <input type="range" min="0" max="0" step="1" value="0" id="replay-index" aria-label="回放位置" style="flex:1;min-width:120px">
+          <span id="replay-time"></span><button id="replay-exit">返回实时视图</button>
+        </div>
         <div class="chart-wrap"><canvas id="chart"></canvas><div id="chart-empty">添加变量地址，开始查看实时波形</div></div>
         <div class="chart-footer"><span id="sample-count">0 个采样点</span><span id="sample-timing">实际采样速度取决于 SWD、Wi-Fi 和通道数量</span></div>
       </section>

@@ -12,3 +12,6 @@
 #flash-panel[data-state="running"] #flash-progress{background:repeating-linear-gradient(120deg,#098979 0 10px,#10a590 10px 20px);background-size:46px 100%;animation:flash-flow 1.1s linear infinite}
 @keyframes flash-flow{to{background-position:46px 0}}
 @media(prefers-reduced-motion:reduce){#flash-panel[data-state="running"] #flash-progress{animation:none}}
+
+#replay-panel[hidden], #buffer-hint[hidden]{display:none}
+#replay-index{accent-color:var(--accent);padding:0}

@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="dap-token"]').content;
 let files = [], cursor = 0, status = {}, samples = [], channels = [], sampleConfig = [], toastTimer;
-const colors = ['#087e76','#da8857','#567dc1','#ac68b4','#c4a143','#dd5b77','#6b9984','#737780'];
+const colors = ['#087e76','#da8857','#567dc1','#ac68b4','#c4a143','#dd5b77','#6b9984','#737780','#1f479a','#c43d6b'];
 const types = ['u8','i8','u16','i16','u32','i32','f32','f64'];
 const names = {flash:['固件烧录','加载固件与 Flash 算法，通过 Wi-Fi 完成烧录和校验。'],memory:['内存查看','按地址查看 RAM、Flash 与寄存器，或导出二进制数据。'],rtt:['RTT 终端','通过 SWD 访问目标 RTT 缓冲区，收发调试信息。'],scope:['变量示波器','读取程序变量，观察随时间变化的多通道波形。']};
 function toast(text,error=false){$('toast').textContent=text;$('toast').className='toast show'+(error?' error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').className='toast',6500);}
@@ -18,6 +18,7 @@ $('backend').onchange=()=>{$('flm-options').hidden=$('backend').value!=='flm';$(
 async function upload(input,selection){if(!input.files.length)return;const form=new FormData();form.append('file',input.files[0]);try{const response=await fetch('/api/upload',{method:'POST',headers:{'X-DAP-Token':token},body:form}),meta=await response.json();if(!response.ok)throw Error(meta.error);if(selection==='algorithm'){$('backend').value=meta.suffix==='.flm'?'flm':'openocd';$('backend').onchange();}files.push(meta);updateFiles();$(selection).value=meta.id;details();toast('已加载 '+meta.name);}catch(e){toast(e.message,true);}finally{input.value='';}}
 $('algorithm-file').onchange=()=>upload($('algorithm-file'),'algorithm');$('firmware-file').onchange=()=>upload($('firmware-file'),'firmware');
 let targetPending = false;
+let replayIndex = null, replayFrame = null;
 let previousDevices = null;
 function showDevices(next) {
   const selector = $('device');
@@ -140,13 +141,67 @@ function rttConfig(search){return {address:$('rtt-address').value,length:$('rtt-
 for(const [id,search] of [['rtt-search',true],['rtt-start',false]])action(id,async()=>{const result=await api('rtt',rttConfig(search));$('rtt-address').value='0x'+result.address.toString(16);await refresh();});
 action('rtt-stop',async()=>{await api('rtt',{stop:true});await refresh();});$('rtt-clear').onclick=()=>$('rtt-output').textContent='';
 action('rtt-send',async()=>{const result=await api('rtt',{send:$('rtt-input').value+'\n'});if(result.written<result.requested)toast(`RTT 缓冲区空间不足，仅发送 ${result.written}/${result.requested} 字节`,true);else $('rtt-input').value='';});$('rtt-input').onkeydown=e=>{if(e.key==='Enter')$('rtt-send').click();};
-function addChannel(){if(channels.length>=8)return toast('最多 8 通道',true);const row=document.createElement('div');row.className='channel';const name=document.createElement('input'),address=document.createElement('input'),type=document.createElement('select'),value=document.createElement('span'),remove=document.createElement('button');name.value='CH'+(channels.length+1);name.style.borderLeftColor=colors[channels.length];name.setAttribute('aria-label','通道名称');address.value='0x20000000';address.setAttribute('aria-label','变量地址');types.forEach(t=>type.append(new Option(t,t)));type.value='f32';type.setAttribute('aria-label','数据类型');value.className='value';value.textContent='—';remove.className='remove';remove.textContent='×';remove.setAttribute('aria-label','删除通道');const entry={row,name,address,type,value};remove.onclick=()=>{channels=channels.filter(c=>c!==entry);row.remove();};row.append(name,address,type,value,remove);$('channels').append(row);channels.push(entry);}
+function addChannel(){if(channels.length>=10)return toast('最多 10 通道',true);const row=document.createElement('div');row.className='channel';const name=document.createElement('input'),address=document.createElement('input'),type=document.createElement('select'),value=document.createElement('span'),remove=document.createElement('button');name.value='CH'+(channels.length+1);name.style.borderLeftColor=colors[channels.length];name.setAttribute('aria-label','通道名称');address.value='0x20000000';address.setAttribute('aria-label','变量地址');types.forEach(t=>type.append(new Option(t,t)));type.value='f32';type.setAttribute('aria-label','数据类型');value.className='value';value.textContent='—';remove.className='remove';remove.textContent='×';remove.setAttribute('aria-label','删除通道');const entry={row,name,address,type,value};remove.onclick=()=>{channels=channels.filter(c=>c!==entry);row.remove();};row.append(name,address,type,value,remove);$('channels').append(row);channels.push(entry);}
 $('add-channel').onclick=addChannel;addChannel();
-action('scope-start',async()=>{const config=channels.map(c=>({name:c.name.value,address:c.address.value,type:c.type.value}));await api('scope',{channels:config,interval_ms:$('scope-interval').value});await syncScope();});
+let normalInterval = $('scope-interval').value;
+function bufferMode(enabled) {
+  $('scope-buffered').checked = enabled;
+  $('scope-interval').value = enabled ? 1 : normalInterval;
+  $('buffer-hint').hidden = !enabled;
+  updateControls();
+}
+$('scope-buffered').onchange = () => {
+  if ($('scope-buffered').checked) normalInterval = $('scope-interval').value;
+  bufferMode($('scope-buffered').checked);
+};
+action('scope-start',async()=>{const config=channels.map(c=>({name:c.name.value,address:c.address.value,type:c.type.value}));await api('scope',{channels:config,buffered:$('scope-buffered').checked,interval_ms:$('scope-interval').value});await syncScope();});
 action('scope-stop',async()=>{await api('scope',{stop:true});await refresh();});
-$('scope-clear').onclick=()=>{samples=[];draw();};
+$('scope-clear').onclick=()=>{endReplay();samples=[];updateControls();draw();};
 $('scope-csv').onclick=()=>{if(!samples.length)return toast('暂无采样数据',true);const csvCell=x=>'"'+String(x).replaceAll('"','""')+'"';const text=['time_unix_s,elapsed_s,'+sampleConfig.map(c=>csvCell(c.name)).join(','),...samples.map(s=>[s.time,(s.time-samples[0].time).toFixed(6),...s.values.map(v=>v??'')].join(','))].join('\r\n');save(new Blob(['\uFEFF'+text],{type:'text/csv;charset=utf-8'}),'variables.csv');};
-function draw(){const canvas=$('chart'),rect=canvas.getBoundingClientRect();if(!rect.width)return;const dpr=devicePixelRatio||1,w=rect.width,h=rect.height;canvas.width=w*dpr;canvas.height=h*dpr;const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const left=65,right=w-18,top=18,bottom=h-30;ctx.font='10px Consolas';ctx.lineWidth=1;let view=samples.slice(-400),values=view.flatMap(s=>s.values).filter(v=>v!==null);let low=values.length?Math.min(...values):0,high=values.length?Math.max(...values):1;if(high===low){high+=Math.max(1,Math.abs(high)*.1);low-=Math.max(1,Math.abs(low)*.1);}const pad=(high-low)*.08;low-=pad;high+=pad;for(let i=0;i<=5;i++){const y=top+(bottom-top)*i/5;ctx.strokeStyle='#e9eef1';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillStyle='#8c9aa5';ctx.textAlign='right';const val=high-(high-low)*i/5;ctx.fillText(Number(val.toPrecision(4)).toString(),left-10,y+3);}for(let i=0;i<=5;i++){const x=left+(right-left)*i/5;ctx.strokeStyle='#f0f3f5';ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();ctx.textAlign='center';ctx.fillStyle='#8c9aa5';let elapsed=view.length?(view[0].time-samples[0].time+(view.at(-1).time-view[0].time)*i/5):i;ctx.fillText(elapsed.toFixed(1)+'s',x,bottom+19);}if(view.length){const start=view[0].time,end=view.at(-1).time;sampleConfig.forEach((c,index)=>{ctx.strokeStyle=colors[index];ctx.lineWidth=1.8;ctx.beginPath();let connected=false;for(const sample of view){const value=sample.values[index];if(value==null){connected=false;continue;}const x=left+(right-left)*(sample.time-start)/(end-start||1),y=bottom-(bottom-top)*(value-low)/(high-low);if(!connected){ctx.moveTo(x,y);connected=true;}else ctx.lineTo(x,y);}ctx.stroke();});}$('chart-empty').style.display=samples.length?'none':'grid';$('sample-count').textContent=samples.length.toLocaleString()+' 个采样点（最多保留 10,000）';}
+function pauseReplay() {
+  cancelAnimationFrame(replayFrame);
+  replayFrame = null;
+  $('replay-toggle').textContent = '回放';
+}
+function endReplay() {
+  pauseReplay();
+  replayIndex = null;
+}
+function plotWindow() {
+  if (replayIndex === null) return samples.slice(samples.at(-1)?.missed!==undefined ? -4000 : -400);
+  const point = samples[replayIndex];
+  if (!point) return [];
+  $('replay-index').value = replayIndex;
+  $('replay-time').textContent = (point.time - samples[0].time).toFixed(3) + ' s';
+  point.values.forEach((v,i) => {
+    if (channels[i]) channels[i].value.textContent = v === null ? '—' : String(Number(v.toPrecision(7)));
+  });
+  let left = replayIndex;
+  while (left > 0 && point.time - samples[left-1].time <= .100001) left--;
+  return samples.slice(left, replayIndex+1);
+}
+$('replay-index').oninput = () => {
+  pauseReplay();
+  replayIndex = Number($('replay-index').value);
+  draw();
+};
+$('replay-exit').onclick = () => { endReplay(); renderSamples(); };
+$('replay-toggle').onclick = () => {
+  if (replayFrame !== null) return pauseReplay();
+  if (!samples.length || status.scope) return;
+  if (replayIndex === null || replayIndex >= samples.length-1) replayIndex = 0;
+  const origin = performance.now(), first = samples[replayIndex].time;
+  $('replay-toggle').textContent='暂停';
+  function advance(now) {
+    const target = first + (now-origin)/1000;
+    while (replayIndex+1 < samples.length && samples[replayIndex+1].time <= target) replayIndex++;
+    draw();
+    if (replayIndex === samples.length-1) pauseReplay();
+    else replayFrame = requestAnimationFrame(advance);
+  }
+  replayFrame = requestAnimationFrame(advance);
+};
+function draw(){const canvas=$('chart'),rect=canvas.getBoundingClientRect();if(!rect.width)return;const dpr=devicePixelRatio||1,w=rect.width,h=rect.height;canvas.width=w*dpr;canvas.height=h*dpr;const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const left=65,right=w-18,top=18,bottom=h-30;ctx.font='10px Consolas';ctx.lineWidth=1;let view=plotWindow(),values=view.flatMap(s=>s.values).filter(v=>v!==null);let low=values.length?Math.min(...values):0,high=values.length?Math.max(...values):1;if(high===low){high+=Math.max(1,Math.abs(high)*.1);low-=Math.max(1,Math.abs(low)*.1);}const pad=(high-low)*.08;low-=pad;high+=pad;for(let i=0;i<=5;i++){const y=top+(bottom-top)*i/5;ctx.strokeStyle='#e9eef1';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillStyle='#8c9aa5';ctx.textAlign='right';const val=high-(high-low)*i/5;ctx.fillText(Number(val.toPrecision(4)).toString(),left-10,y+3);}for(let i=0;i<=5;i++){const x=left+(right-left)*i/5;ctx.strokeStyle='#f0f3f5';ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();ctx.textAlign='center';ctx.fillStyle='#8c9aa5';let elapsed=view.length?(view[0].time-samples[0].time+(view.at(-1).time-view[0].time)*i/5):i;ctx.fillText(elapsed.toFixed(replayIndex!==null?3:1)+'s',x,bottom+19);}if(view.length){const start=view[0].time,end=view.at(-1).time;sampleConfig.forEach((c,index)=>{ctx.strokeStyle=colors[index];ctx.lineWidth=1.8;ctx.beginPath();let connected=false;for(const sample of view){const value=sample.values[index];if(value==null){connected=false;continue;}const x=left+(right-left)*(sample.time-start)/(end-start||1),y=bottom-(bottom-top)*(value-low)/(high-low);if(!connected){ctx.moveTo(x,y);connected=true;}else ctx.lineTo(x,y);}ctx.stroke();});}$('chart-empty').style.display=samples.length?'none':'grid';$('sample-count').textContent=samples.length.toLocaleString()+' 个采样点（最多保留 10,000）';}
 new ResizeObserver(draw).observe($('chart'));
 // Keep wiring tied to the active session. The next flash job owns its algorithm.
 function updateControls(){
@@ -178,24 +233,51 @@ function updateControls(){
   $('three-phase').disabled=locked || !$('device').value;
   $('phase-reset').disabled=!status.connected||!!status.busy;
   $('add-channel').disabled=!!status.scope;
-  $('scope-interval').disabled=!!status.scope;
+  $('replay-panel').hidden=!!status.scope || samples.length<2 || samples.at(-1)?.missed===undefined;
+  $('replay-index').max=Math.max(0,samples.length-1);
+  if (replayIndex===null) $('replay-time').textContent='100 ms 窗口';
+  $('scope-buffered').disabled=!!status.scope;
+  $('scope-interval').disabled=!!status.scope || $('scope-buffered').checked;
+  $('scope-start').disabled=!!status.scope || !status.connected || writing;
+  $('scope-stop').disabled=!status.scope;
+  if (status.scope_config?.buffered) {
+    $('flash').disabled=true;
+    $('flash-guide').textContent='请先停止探针缓存采样，再烧录。';
+  }
   for(const row of channels)for(const element of [row.name,row.address,row.type,...row.row.querySelectorAll('button')])element.disabled=!!status.scope;
 }
 setInterval(updateControls,500);
 $('log-clear').onclick=()=>$('log-output').textContent='';
-async function poll(){try{const result=await api('events?after='+cursor);if(result.gap)log('事件缓冲区溢出，部分采样点已丢失');for(const event of result.events){cursor=event.id;if(event.kind==='log')log(new Date(event.time*1000).toLocaleTimeString()+'  '+event.text);if(event.kind==='sample' && event.scope_id===displayedScope){samples.push(event);if(samples.length>10000)samples.shift();event.values.forEach((v,i)=>{if(channels[i])channels[i].value.textContent=v===null?'NaN / Inf':String(Number(v.toPrecision(7)));});$('sample-timing').textContent='本次读取 '+event.duration_ms+' ms';}if(event.kind==='rtt'){const out=$('rtt-output');out.textContent=(out.textContent+event.text).slice(-200000);out.scrollTop=out.scrollHeight;}if(event.kind==='flash')showFlash(event);if(event.kind==='acquisition_error')toast(event.error,true);}if(result.events.some(e=>e.kind==='sample'))draw();}catch(e){$('connection-badge').textContent='本地服务离线';}finally{setTimeout(poll,250);}}
+function renderSamples() {
+  if (samples.length > 10000) samples.splice(0, samples.length - 10000);
+  const latest = samples.at(-1);
+  if (!latest) return;
+  latest.values.forEach((v,i)=>{
+    if(channels[i]) channels[i].value.textContent=v===null?'NaN / Inf':String(Number(v.toPrecision(7)));
+  });
+  const windowSize = Math.min(1000, samples.length - 1);
+  const span = latest.time - samples[samples.length - 1 - windowSize].time;
+  const rate = span > 0 ? Math.round(windowSize / span) : 0;
+  $('sample-timing').textContent = latest.missed === undefined
+    ? '本次读取 ' + latest.duration_ms + ' ms'
+    : '实测 ' + rate + ' 组/秒 · 最近间隔 ' + latest.duration_ms + ' ms · 探针累计漏采 ' + latest.missed + ' 组';
+  draw();
+}
+async function poll(){try{const result=await api('events?after='+cursor);if(result.gap)log('事件缓冲区溢出，部分采样点已丢失');for(const event of result.events){cursor=event.id;if(event.kind==='log')log(new Date(event.time*1000).toLocaleTimeString()+'  '+event.text);if(event.kind==='sample' && event.scope_id===displayedScope){samples.push(event);}if(event.kind==='rtt'){const out=$('rtt-output');out.textContent=(out.textContent+event.text).slice(-200000);out.scrollTop=out.scrollHeight;}if(event.kind==='flash')showFlash(event);if(event.kind==='acquisition_error')toast(event.error,true);}if(result.events.some(e=>e.kind==='sample'))renderSamples();}catch(e){$('connection-badge').textContent='本地服务离线';}finally{setTimeout(poll,status.scope_config?.buffered ? 100 : 250);}}
 let demoStarting = false;
 let displayedScope = null;
 async function syncScope() {
   const current = await refresh();
   const config = current.scope_config;
   if (!config || displayedScope === config.id) return;
+  endReplay();
   displayedScope = config.id;
   samples = [];
   sampleConfig = config.channels;
   channels = [];
   $('channels').replaceChildren();
-  $('scope-interval').value = config.interval_ms;
+  if (!config.buffered) normalInterval = config.interval_ms;
+  bufferMode(!!config.buffered);
   for (const channel of sampleConfig) {
     addChannel();
     const row = channels.at(-1);

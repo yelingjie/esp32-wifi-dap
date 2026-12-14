@@ -1,5 +1,7 @@
 """Unpaired reverse CMSIS-DAP sessions for trusted networks."""
+from collections import deque
 import hashlib
+import select
 import socket
 import socketserver
 import threading
@@ -16,6 +18,7 @@ class Link:
         self.sock = sock
         self.lock = threading.Lock()
         self.closed = threading.Event()
+        self.batches = deque()
         self.tx = 0
         self.rx = 0
         private = X25519PrivateKey.generate()
@@ -51,12 +54,33 @@ class Link:
             try:
                 self.send(data)
                 response = self.receive()
+                while response[0] == 4:
+                    self._queue_batch(response)
+                    response = self.receive()
                 if response[:1] != data[:1]:
                     raise ValueError('Invalid response')
                 return response[1:]
             except (InvalidTag, ValueError, OSError) as error:
                 self.close()
                 raise ConnectionError('设备反向连接已中断') from error
+
+    def _queue_batch(self, packet):
+        if packet[:1] != b'\x04' or len(self.batches) >= 256:
+            raise ValueError('Unexpected or excessive scope data')
+        self.batches.append(packet[1:])
+
+    def drain_batches(self):
+        # Same lock as exchange: only one reader advances the AES-GCM counter.
+        with self.lock:
+            try:
+                while len(self.batches) < 32 and select.select([self.sock], [], [], 0)[0]:
+                    self._queue_batch(self.receive())
+                packets = list(self.batches)
+                self.batches.clear()
+                return packets
+            except (InvalidTag, ValueError, OSError) as error:
+                self.close()
+                raise ConnectionError('探针采样连接已中断') from error
 
     def close(self):
         self.closed.set()

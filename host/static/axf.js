@@ -61,7 +61,7 @@ function renderSymbols() {
     const scope = document.createElement('button');
     scope.textContent = '加到示波器';
     scope.onclick = () => {
-      if (status.scope || channels.length >= 8) return toast('请先停止采样并保留一个可用通道', true);
+      if (status.scope || channels.length >= 10) return toast('请先停止采样并保留一个可用通道', true);
       let format = s.format;
       if (!format) {
         format = window.prompt('无可用标量类型，请按实际变量填写采样类型：' + types.join(' / '));
