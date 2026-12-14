@@ -12,6 +12,10 @@ ESP32-D0WD-V3 → GPIO SWD → 目标 Cortex-M
 
 实际数据方向：OpenOCD / pyOCD 连接电脑本地转发端口，该端口将 CMSIS-DAP 帧转发给 ESP32。一次只允许一个调试引擎持有探针。
 
+## AI 调用
+
+[本地 MCP 服务与 Codex Skill](MCP.md) 复用本机网页工作台。使用 `setup-mcp.ps1` 安装可选依赖，普通网页用户无需安装 MCP。默认不添加网络监听端口。
+
 ## 启动网页上位机
 
 ```powershell

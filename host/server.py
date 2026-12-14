@@ -2,6 +2,7 @@
 import atexit
 from collections import deque
 import codecs
+import hashlib
 import json
 import logging
 import math
@@ -14,7 +15,7 @@ import threading
 import time
 import uuid
 
-from flask import Flask, Response, jsonify, render_template, request, send_file
+from flask import Flask, Response, g, jsonify, render_template, request, send_file
 
 from .backends import FlmBackend, OpenOcdBackend, PyOcdBackend, find_openocd, flm_metadata
 from .rtt import Rtt
@@ -56,6 +57,7 @@ class Workstation:
         self.relay = None
         self.busy = False
         self.last_flash = None
+        self.flash_job_id = None
         self.scope = None
         self.capture = None
         self.rtt = None
@@ -70,6 +72,10 @@ class Workstation:
         with self.events_lock:
             self.sequence += 1
             data.setdefault('time', time.time())
+            if kind == 'flash':
+                data['job_id'] = self.flash_job_id
+            if kind in ('flash', 'rtt', 'sample', 'acquisition_error'):
+                data['session_id'] = self.session_id
             event = dict(id=self.sequence, kind=kind, **data)
             self.events.append(event)
             if kind == 'flash':
@@ -275,6 +281,8 @@ class Workstation:
                 raise ValueError('通用配置不能烧录，请选择芯片 CFG')
             spec = self._engine_spec(settings) if settings else None
             self.busy = True
+            self.flash_job_id = job_id = uuid.uuid4().hex
+            self.last_flash = None
             # Flash algorithms overwrite RAM and reset the target: stop acquisition.
             self.scope = None
             self.rtt = None
@@ -313,6 +321,7 @@ class Workstation:
                 finally:
                     self.busy = False
         threading.Thread(target=run, daemon=True).start()
+        return job_id
 
     def poll(self):
         next_scope = 0
@@ -379,6 +388,20 @@ def create_app(storage=None):
         if request.method != 'GET' and request.headers.get('X-DAP-Token') != token:
             return jsonify(error='页面已过期，请刷新'), 403
 
+        # Keep MCP session validation and the operation under the same RLock.
+        expected = request.headers.get('X-DAP-Session')
+        if expected is not None:
+            if station.busy or not station.io.acquire(timeout=2):
+                return jsonify(error='目标正忙，请先查询状态'), 409
+            g.dap_locked = True
+            if station.busy or not station.session_id or expected != station.session_id:
+                return jsonify(error='调试会话已变更，请重新查询目标'), 409
+
+    @app.teardown_request
+    def release_station(error):
+        if g.pop('dap_locked', False):
+            station.io.release()
+
     @app.errorhandler(Exception)
     def error_response(error):
         from werkzeug.exceptions import HTTPException
@@ -398,9 +421,10 @@ def create_app(storage=None):
         if executable:
             scripts = executable.parent.parent / 'share' / 'openocd' / 'scripts' / 'target'
             targets.extend(sorted(p.name for p in scripts.glob('*.cfg')))
-        return jsonify(devices=station.hub.devices(), device_port=station.hub.port,
+        return jsonify(mcp_api=1, event_cursor=station.sequence, devices=station.hub.devices(),
+                       device_port=station.hub.port,
                        connected=station.backend is not None, busy=station.busy, info=station.info,
-                       last_flash=station.last_flash,
+                       flash_job_id=station.flash_job_id, last_flash=station.last_flash,
                        connection_config=station.connection_config, session_id=station.session_id,
                        scope=bool(station.scope), scope_config=station.scope, rtt=bool(station.rtt),
                        relay_port=station.relay.local_port if station.relay else None,
@@ -412,6 +436,18 @@ def create_app(storage=None):
         with station.events_lock:
             items = [event for event in station.events if event['id'] > after]
             gap = bool(station.events and after and after < station.events[0]['id'] - 1)
+        kind = request.args.get('kind')
+        if kind:
+            session = request.args.get('session')
+            scope_id = request.args.get('scope_id')
+            selected = [item for item in items if item['kind'] == kind
+                        and (not session or item.get('session_id') == session)
+                        and (not scope_id or item.get('scope_id') == scope_id)]
+            limit = number(request.args.get('limit', '50'), 4000, 1)
+            newest = request.args.get('tail') == '1'
+            page = selected[-limit:] if newest else selected[:limit]
+            cursor = page[-1]['id'] if page else (items[-1]['id'] if items else after)
+            return jsonify(events=page, gap=gap, cursor=cursor, truncated=len(selected) > limit)
         return jsonify(events=items, gap=gap)
 
     @app.post('/api/upload')
@@ -429,7 +465,9 @@ def create_app(storage=None):
             file.save(path)
             if not path.stat().st_size:
                 raise ValueError('不能加载空文件')
-            meta = dict(id=file_id, name=name, suffix=suffix, size=path.stat().st_size)
+            with path.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            meta = dict(id=file_id, name=name, suffix=suffix, size=path.stat().st_size, sha256=digest)
             if suffix == '.flm':
                 meta['algorithm'] = flm_metadata(path)
             elif suffix == '.cfg':
@@ -457,7 +495,9 @@ def create_app(storage=None):
 
     @app.post('/api/connect')
     def connect():
-        return jsonify(info=station.connect(request.get_json()))
+        with station.io:
+            info = station.connect(request.get_json())
+            return jsonify(info=info, session_id=station.session_id)
 
     @app.post('/api/disconnect')
     def disconnect():
@@ -468,8 +508,19 @@ def create_app(storage=None):
     def flash():
         if station.busy:
             raise ValueError('正在烧录')
-        station.flash(request.get_json())
-        return jsonify(ok=True)
+        config = request.get_json()
+        if request.headers.get('X-DAP-Session'):
+            if station.scope or station.rtt or config.get('previous_flash') != station.flash_job_id:
+                return jsonify(error='采集或烧录状态已变更，请重新预览'), 409
+            for key, suffixes in [(config['firmware'], {'.hex','.bin','.elf','.axf'}),
+                                  (config['engine'].get('algorithm'), {'.cfg','.flm'})]:
+                if key:
+                    path = station.file(key, suffixes)
+                    meta = json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
+                    with path.open('rb') as stream:
+                        if hashlib.file_digest(stream, 'sha256').hexdigest() != meta.get('sha256'):
+                            raise ValueError('文件已变更或缺少摘要，请重新上传后预览')
+        return jsonify(ok=True, job_id=station.flash(config))
 
     @app.post('/api/memory')
     def memory():
@@ -527,13 +578,17 @@ def create_app(storage=None):
             except Exception:
                 station.disconnect()
                 raise
-            return jsonify(ok=True)
+            return jsonify(ok=True, session_id=station.session_id, scope_id=station.scope['id'])
 
     @app.post('/api/scope')
     def scope():
         config = request.get_json()
         with station.io:
+            if request.headers.get('X-DAP-Session') and station.scope and not config.get('stop'):
+                raise ValueError('已有采集任务，请先确认是否停止')
             if config.get('stop'):
+                if config.get('scope_id') and (not station.scope or config['scope_id'] != station.scope['id']):
+                    return jsonify(error='采集任务已变更'), 409
                 station.stop_scope()
                 return jsonify(ok=True)
             station.require_target()
@@ -554,7 +609,7 @@ def create_app(storage=None):
             else:
                 interval = number(config.get('interval_ms', '100'), 60000, 20)
                 start_scope(validated, interval)
-        return jsonify(ok=True)
+            return jsonify(ok=True, scope_id=station.scope['id'])
 
     @app.post('/api/rtt')
     def rtt():
@@ -571,6 +626,8 @@ def create_app(storage=None):
                 if len(data) > 1024:
                     raise ValueError('单次发送最多 1024 字节')
                 return jsonify(written=station.rtt.write(data), requested=len(data))
+            if request.headers.get('X-DAP-Session') and station.rtt:
+                raise ValueError('RTT 已在采集')
             if config.get('search'):
                 start, length = memory_range(config.get('address'), config.get('length'))
                 address = Rtt.find(backend, start, length)
