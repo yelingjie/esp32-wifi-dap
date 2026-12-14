@@ -1,7 +1,9 @@
-__pycache__/
-firmware/build/
-firmware/sdkconfig
-firmware/sdkconfig.old
-runtime/
-vendor/cmsis_dap_tcp_esp32/
+**/runtime/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.env
 *.log
+/esp32/firmware/build/
+/esp32/firmware/sdkconfig
+/esp32/firmware/sdkconfig.old

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="dap-token" content="{{ token }}">
+  <title>WiFi DAP · 调试工作台</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/axf.js"></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand"><span class="brand-icon">W</span><div>WiFi DAP<small>ESP32 DEBUG WORKSPACE</small></div></div>
+  <div class="nav-label">工作台</div>
+  <nav>
+    <button class="nav active" data-page="flash"><span>↗</span>固件烧录</button>
+    <button class="nav" data-page="axf"><span>ƒ</span>AXF 解析</button>
+    <button class="nav" data-page="memory"><span>▦</span>内存查看</button>
+    <button class="nav" data-page="rtt"><span>›_</span>RTT 终端</button>
+    <button class="nav" data-page="scope"><span>∿</span>变量示波器</button>
+  </nav>
+  <div class="side-bottom"><span class="dot" id="side-dot"></span><b id="side-state">目标未连接</b><small>CMSIS-DAP over Wi-Fi / TCP</small><div class="wiring">SWDIO · GPIO25<br>SWCLK · GPIO26<br>NRST · GPIO27<br>GND · 共地 / 3.3V 电平</div></div>
+</aside>
+<main>
+  <header><div class="breadcrumb">工作台 <span>/</span> <b id="page-name">固件烧录</b></div><span class="local">● 本地服务 · {{ request.host }}</span></header>
+  <div class="workspace">
+    <div class="heading"><div><div class="eyebrow">WIRELESS DEBUGGING</div><h1 id="heading">固件烧录</h1><p id="subtitle">加载固件与 Flash 算法，通过 Wi-Fi 完成烧录和校验。</p></div><span id="connection-badge" class="badge">未连接</span></div>
+    <section class="card connection">
+      <div class="card-title"><h2>在线设备 <span class="badge small" id="device-count">0 台在线</span></h2>
+
+      </div>
+      <p class="hint">设备端口 <b id="device-port">4443</b></p>
+      <div class="connection-grid">
+        <label style="grid-column:span 2">ESP32 设备 UID<select id="device"><option value="">等待 ESP32 上线</option></select></label>
+        <label>SWD 速率 / kHz<input id="speed" value="100" inputmode="numeric"></label>
+        <button class="primary" id="connect" disabled>连接目标</button><button id="disconnect" disabled>断开目标</button>
+      </div>
+      <label class="checkbox"><input id="nreset" type="checkbox">已连接 GPIO27 → STM32 NRST（未勾选时使用 SWD 软件复位）</label>
+      <div id="relay-info" class="hint"></div>
+    </section>
+
+    <div class="page active" id="page-flash">
+      <div class="two-columns">
+        <section class="card">
+          <div class="card-title"><h2><span class="step">02</span>Flash 算法</h2><span class="badge small">CFG / FLM</span></div>
+          <label>烧录引擎<select id="backend"><option value="openocd">OpenOCD · 芯片 CFG 配置</option><option value="flm">pyOCD · Keil FLM 算法</option></select></label>
+          <div id="cfg-options"><label>内置芯片配置<input id="target" list="target-list" placeholder="输入或选择芯片配置"><datalist id="target-list"></datalist></label><button type="button" id="use-f405">STM32F405 · 使用 stm32f4x.cfg</button></div>
+          <label>已加载的算法<select id="algorithm"><option value="">使用内置芯片配置</option></select></label>
+          <label class="file-button">＋ 加载 .cfg / .FLM 文件<input type="file" id="algorithm-file" accept=".cfg,.flm,.FLM"></label>
+          <div id="flm-options" hidden><div class="field-pair"><label>算法 RAM 起始地址<input id="ram-start" value="0x20000000"></label><label>可用 RAM 大小 / 字节<input id="ram-size" value="0x5000"></label></div><p class="hint">请按目标芯片填写真实 RAM 范围。FLM 会在该 RAM 区域执行，覆盖原有数据。</p></div>
+          <p class="hint" id="flash-guide" role="status"></p><div class="file-details" id="algorithm-details">尚未加载外部算法</div>
+        </section>
+        <section class="card">
+          <div class="card-title"><h2><span class="step">03</span>固件文件</h2><span class="badge small">BIN / HEX / ELF</span></div>
+          <label class="drop-area"> <span class="upload-icon">↑</span><strong>选择要烧录的固件</strong><small>支持 .bin / .hex / .elf / .axf · 最大 32 MB</small><input type="file" id="firmware-file" accept=".bin,.hex,.elf,.axf"></label>
+          <label>已加载的固件<select id="firmware"><option value="">请选择固件</option></select></label>
+          <label>BIN 烧录地址<input id="flash-address" value="0x08000000"></label>
+          <p id="firmware-details" class="hint">HEX / ELF 使用文件中携带的地址。</p>
+          <label class="checkbox"><input id="reset-after" type="checkbox" checked>校验成功后复位运行</label>
+        </section>
+      </div>
+      <section class="card program-bar" id="flash-panel">
+        <div class="flash-summary" aria-live="polite">
+          <div class="flash-heading"><h2 id="flash-state">准备就绪</h2><strong id="flash-percent">0%</strong></div>
+          <div class="progress" role="progressbar" aria-label="烧录阶段进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="flash-track"><div id="flash-progress"></div></div>
+          <p class="hint" id="flash-note">烧录会擦除受影响的扇区，并停止 RTT 和波形采样。</p>
+        </div>
+        <button class="primary large" id="flash">↗ 开始烧录并校验</button>
+      </section>
+    </div>
+
+    <div class="page" id="page-axf">
+      <section class="card"><h2>AXF 符号解析</h2>
+        <label class="file-button">加载 AXF / ELF<input type="file" id="axf-upload" accept=".axf,.elf"></label>
+        <label>符号文件<select id="axf-file"><option value="">请选择文件</option></select></label>
+        <label>搜索符号<input id="axf-search" placeholder="变量名或函数名"></label>
+        <p class="hint" id="axf-summary"></p>
+        <div id="axf-results" style="overflow:auto"></div>
+        <div class="button-row"><button id="axf-prev">上一页</button><button id="axf-next">下一页</button></div>
+      </section>
+    </div>
+    <div class="page" id="page-memory">
+      <section class="card"><div class="card-title"><h2>内存读取</h2><div class="button-row"><button data-control="halt">暂停 CPU</button><button data-control="resume">继续运行</button><button data-control="reset">复位运行</button></div></div>
+        <div class="memory-grid"><label>起始地址<input id="memory-address" value="0x20000000"></label><label>读取长度 / 字节<input id="memory-length" value="256"></label><button class="primary" id="memory-read">读取</button><button id="memory-save">导出 BIN</button></div>
+        <label class="checkbox"><input id="memory-halt" type="checkbox">读取前暂停 CPU（读取后保持暂停）</label><p class="hint">运行中读取不保证快照一致；读取外设寄存器可能触发其读副作用。单次最多 1 MB。</p>
+        <pre id="memory-output" class="hex-view">连接目标后，输入地址并读取内存。</pre>
+      </section>
+    </div>
+
+    <div class="page" id="page-rtt">
+      <section class="card"><div class="card-title"><h2>SEGGER RTT</h2><span class="badge small" id="rtt-state">未采集</span></div>
+        <div class="field-pair"><label>控制块地址 / RAM 搜索起点<input id="rtt-address" value="0x20000000"></label><label>搜索长度 / 字节<input id="rtt-length" value="0x5000"></label></div>
+        <div class="field-pair"><label>Up 通道<input id="rtt-up" value="0"></label><label>Down 通道<input id="rtt-down" value="0"></label></div>
+        <div class="button-row"><button class="primary" id="rtt-search">搜索并启动</button><button id="rtt-start">按地址启动</button><button id="rtt-stop">停止</button><button id="rtt-clear">清空显示</button></div>
+        <p class="hint">目标程序需集成并初始化 SEGGER RTT。通过 SWD 读写 RAM，无需额外串口线；支持 32 位小端 Cortex-M 的标准 RTT 描述符。</p>
+        <pre id="rtt-output" class="terminal"></pre><div class="send-row"><input id="rtt-input" placeholder="发送到 RTT Down 通道（UTF-8）"><button id="rtt-send">发送 + 换行</button></div>
+      </section>
+    </div>
+
+    <div class="page" id="page-scope">
+      <section class="card"><div class="card-title"><h2>变量示波器</h2><span class="badge small" id="scope-state">未采集</span></div>
+        <div class="button-row"><button id="three-phase">运行三相演示</button><button id="phase-reset">复位回到 Flash 程序</button></div>
+        <p class="hint">STM32F405 · 演示将复位目标并从 RAM 运行。三路正弦波周期 3 秒，相差 120°，每 30 ms 采样一次。</p>
+        <div class="scope-toolbar"><label>采样周期 / ms<input id="scope-interval" value="100"></label><button id="add-channel">＋ 通道</button><button class="primary" id="scope-start">开始采样</button><button id="scope-stop">停止</button><button id="scope-csv">导出 CSV</button><button id="scope-clear">清空</button></div>
+        <div class="channel-header"><span>通道名称</span><span>变量地址</span><span>数据类型</span><span>当前值</span><span></span></div><div id="channels"></div>
+        <p class="hint">从 ELF / MAP 文件查找变量地址。按小端解释，最多 8 通道；不同通道依次读取，不保证同时采样。横轴采用电脑实际收样时间。</p>
+        <div class="chart-wrap"><canvas id="chart"></canvas><div id="chart-empty">添加变量地址，开始查看实时波形</div></div>
+        <div class="chart-footer"><span id="sample-count">0 个采样点</span><span id="sample-timing">实际采样速度取决于 SWD、Wi-Fi 和通道数量</span></div>
+      </section>
+    </div>
+
+    <section class="card log-card"><div class="card-title"><h2>运行日志</h2><button id="log-clear" class="text-button">清空</button></div><pre id="log-output">本地服务已就绪，等待连接探针。</pre></section>
+    <footer>ESP32 WiFi DAP <span>SWD · CMSIS-DAP TCP · OpenOCD / pyOCD</span></footer>
+  </div>
+</main>
+<div class="toast" id="toast" role="alert"></div>
+</body></html>

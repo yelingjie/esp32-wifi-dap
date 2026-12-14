@@ -1,0 +1,7 @@
+__pycache__/
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+runtime/
+vendor/cmsis_dap_tcp_esp32/
+*.log
