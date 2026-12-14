@@ -91,9 +91,9 @@ def test_three_phase_ram_and_scope(client, app, monkeypatch):
     backend = MagicMock()
     target = backend.target
     target.read32.return_value = 0x101f6413
-    image = ROOT.parent / 'stm32/three_phase/three_phase.axf'
+    image = ROOT.parent / 'esp32/examples/stm32/three_phase/three_phase.axf'
     if not image.is_file():
-        pytest.skip('需要相邻的 stm32 测试程序')
+        pytest.skip('需要 ESP32 仓库中的 examples/stm32 测试程序')
     segments = image_segments(image)
     target.read_memory_block8.side_effect = [data for _, data in segments]
     backend.read.return_value = struct.pack('<fff', 0, -0.866, 0.866)

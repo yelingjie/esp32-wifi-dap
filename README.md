@@ -50,7 +50,7 @@ $env:DAP_SERVER_PORT = '9000'
 
 服务器上保留网页本地监听，在自己的电脑执行 `ssh -N -L 9000:127.0.0.1:9000 user@server`，再访问上述地址。左侧 9000 是电脑端口，右侧 9000 与服务器网页启动端口一致。服务允许执行上传的调试脚本，远程访问应仅授权可信用户。
 
-三相演示需要相邻的 `../stm32/three_phase/three_phase.axf`。进入变量示波器点击“运行三相演示”，服务会使用 pyOCD 加载 RAM 测试程序。
+将 `server` 和 `esp32` 两个仓库并排放置。网页的“运行三相演示”会用 pyOCD 加载 [STM32 示例](../esp32/examples/stm32/README.md) 中的 `three_phase/three_phase.axf`。如果已经烧录 Flash 版，请使用同目录的 `f405_rtt.axf` 解析变量，直接开始采样。
 
 ## 烧录
 

@@ -7,9 +7,9 @@ from host.images import image_segments
 
 
 def load_wave(target):
-    image = Path(__file__).resolve().parents[2] / 'stm32/three_phase/three_phase.axf'
+    image = Path(__file__).resolve().parents[2] / 'esp32/examples/stm32/three_phase/three_phase.axf'
     if not image.is_file():
-        raise ValueError('请将 stm32 与 server 并排放置，运行 stm32/build.ps1 生成演示固件')
+        raise ValueError('请将 esp32 与 server 并排放置，运行 esp32/examples/stm32/build.ps1 生成演示固件')
     segments = image_segments(image)
     metadata = inspect_axf(image)
     entry = metadata['entry'] & ~1
